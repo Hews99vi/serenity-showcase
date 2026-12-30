@@ -4,7 +4,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 };
 
-export interface SiteSectionRecord<T extends Record<string, unknown>> {
+export interface SiteSectionRecord<T extends object> {
   sectionKey: string;
   pageSlug: string;
   sectionSlug: string;
@@ -13,7 +13,7 @@ export interface SiteSectionRecord<T extends Record<string, unknown>> {
   isEnabled: boolean;
 }
 
-export interface UpsertSiteSectionInput<T extends Record<string, unknown>> {
+export interface UpsertSiteSectionInput<T extends object> {
   sectionKey: string;
   pageSlug: string;
   sectionSlug: string;
@@ -22,7 +22,7 @@ export interface UpsertSiteSectionInput<T extends Record<string, unknown>> {
   isEnabled?: boolean;
 }
 
-const mapSectionRow = <T extends Record<string, unknown>>(
+const mapSectionRow = <T extends object>(
   defaults: T,
   row: Record<string, unknown> | null | undefined,
 ): SiteSectionRecord<T> => ({
@@ -34,7 +34,7 @@ const mapSectionRow = <T extends Record<string, unknown>>(
   isEnabled: row?.is_enabled !== false,
 });
 
-export const mergeSectionContent = <T extends Record<string, unknown>>(
+export const mergeSectionContent = <T extends object>(
   defaults: T,
   candidate: unknown,
 ): T => {
@@ -48,7 +48,7 @@ export const mergeSectionContent = <T extends Record<string, unknown>>(
   } as T;
 };
 
-export const fetchSectionsByKey = async <T extends Record<string, Record<string, unknown>>>(
+export const fetchSectionsByKey = async <T extends Record<string, object>>(
   defaultsByKey: T,
 ): Promise<T> => {
   const client = getSupabaseClient();
@@ -86,7 +86,7 @@ export const fetchSectionsByKey = async <T extends Record<string, Record<string,
   }
 };
 
-export const fetchAdminSectionsByKey = async <T extends Record<string, Record<string, unknown>>>(
+export const fetchAdminSectionsByKey = async <T extends Record<string, object>>(
   defaultsByKey: T,
   definitions: Record<string, { pageSlug: string; sectionSlug: string; label: string }>,
 ): Promise<Record<keyof T, SiteSectionRecord<T[keyof T]>>> => {
@@ -129,7 +129,7 @@ export const fetchAdminSectionsByKey = async <T extends Record<string, Record<st
   }, {} as Record<keyof T, SiteSectionRecord<T[keyof T]>>);
 };
 
-export const upsertSiteSection = async <T extends Record<string, unknown>>({
+export const upsertSiteSection = async <T extends object>({
   sectionKey,
   pageSlug,
   sectionSlug,

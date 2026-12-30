@@ -108,7 +108,6 @@ const VideoBackground = ({ src, className = "", overlayClassName }: VideoBackgro
         onCanPlay={handleCanPlay}
         onLoadedData={handleCanPlay}
         onError={handleError}
-        // @ts-expect-error - webkit specific attributes for iOS
         webkit-playsinline="true"
         x-webkit-airplay="deny"
         disablePictureInPicture

@@ -31,7 +31,7 @@ import type {
   PortfolioIntroSection,
   PortfolioItem,
 } from "@/types/content";
-import { ICON_OPTIONS } from "@/types/content";
+import { ICON_OPTIONS, type IconName } from "@/types/content";
 
 const queryKey = ["admin", "page", "portfolio"];
 
@@ -266,7 +266,7 @@ const AdminPortfolioPage = () => {
     );
   }
 
-  const saveAndRefresh = async (callback: () => Promise<void>) => {
+  const saveAndRefresh = async (callback: () => Promise<unknown>) => {
     try {
       await callback();
       await invalidateAllContent(queryClient);

@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion, useInView } from "framer-motion";
+import categoryCultural from "@/assets/category-cultural.jpg";
+import categoryDestination from "@/assets/category-destination.jpg";
+import categoryEngagement from "@/assets/category-engagement.jpg";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Calendar, Clock, Eye, Film, Heart, MapPin, Palette, Plane, Play, Sparkles, X } from "lucide-react";
 import type {
@@ -20,6 +23,13 @@ interface PortfolioProps {
   categories: PortfolioCategory[];
   videos: PortfolioItem[];
 }
+
+// These legacy CMS URLs reject localhost requests. Keep new CMS images editable.
+const bundledCategoryImages = new Map([
+  ["https://i.imgur.com/mtvTzBR.jpeg", categoryDestination],
+  ["https://i.imgur.com/FumLIwO.jpeg", categoryCultural],
+  ["https://i.imgur.com/QL4RsRP.jpeg", categoryEngagement],
+]);
 
 const categoryIconMap = {
   film: Film,
@@ -55,7 +65,6 @@ const PortfolioVideo = ({ src }: { src: string }) => {
         preload="auto"
         onCanPlay={() => setIsLoaded(true)}
         onLoadedData={() => setIsLoaded(true)}
-        // @ts-expect-error - webkit specific attributes for iOS
         webkit-playsinline="true"
       />
     </>
@@ -200,7 +209,7 @@ const CategoryCard = ({
     >
       <div className="relative w-full h-full overflow-hidden rounded-lg">
         <img
-          src={category.image}
+          src={bundledCategoryImages.get(category.image) ?? category.image}
           alt={category.title}
           loading="lazy"
           decoding="async"

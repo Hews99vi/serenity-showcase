@@ -319,7 +319,7 @@ export const fetchAdminServicesContent = async (): Promise<AdminServicesContent>
   };
 };
 
-export const saveServicesSection = async <T extends Record<string, unknown>>(
+export const saveServicesSection = async <T extends object>(
   sectionKey: keyof typeof servicesSectionDefinitions,
   content: T,
 ): Promise<void> => {

@@ -1,0 +1,38 @@
+name: Validate Pages migration
+
+on:
+  push:
+    branches: [cloudflare-migration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/cloudflare-migration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Check revision and ignored configuration
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git check-ignore -q --no-index .env.local
+          test -z "$(git ls-files -- '.env' '.env.*' ':!.env.example')"
+          git log -1 --format=%H
+      - run: npm ci --strict-peer-deps
+      - name: Validate the static build in Chrome
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          PAGES_STAGING: "1"
+        run: |
+          npm run check:release
+          npm run check:cms

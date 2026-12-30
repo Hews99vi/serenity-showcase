@@ -150,7 +150,7 @@ export const fetchAdminTestimonialsContent = async (): Promise<TestimonialsConte
   };
 };
 
-export const saveTestimonialsSection = async <T extends Record<string, unknown>>(
+export const saveTestimonialsSection = async <T extends object>(
   sectionKey: keyof typeof testimonialsSectionDefinitions,
   content: T,
 ): Promise<void> => {

@@ -78,7 +78,7 @@ const AdminTestimonialsPage = () => {
 
   const newTestimonial = emptyTestimonial(data.testimonials.length + 1);
 
-  const saveAndRefresh = async (callback: () => Promise<void>) => {
+  const saveAndRefresh = async (callback: () => Promise<unknown>) => {
     try {
       await callback();
       await invalidateAllContent(queryClient);

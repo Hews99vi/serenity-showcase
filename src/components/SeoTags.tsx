@@ -1,4 +1,5 @@
 import { Helmet } from "react-helmet-async";
+import { siteSettings } from "@/content/defaults/site";
 import type { PageSeo } from "@/types/content";
 
 interface SeoTagsProps {
@@ -19,7 +20,11 @@ const SeoTags = ({ seo }: SeoTagsProps) => {
       <meta property="og:description" content={ogDescription} />
       <meta property="og:type" content="website" />
       {canonicalUrl ? <meta property="og:url" content={canonicalUrl} /> : null}
-      {seo.ogImage ? <meta property="og:image" content={seo.ogImage} /> : null}
+      <meta property="og:image" content={seo.ogImage || siteSettings.defaultOgImageUrl} />
+      <meta name="twitter:title" content={ogTitle} />
+      <meta name="twitter:description" content={ogDescription} />
+      <meta name="twitter:image" content={seo.ogImage || siteSettings.defaultOgImageUrl} />
+      {canonicalUrl ? <meta name="twitter:url" content={canonicalUrl} /> : null}
       {canonicalUrl ? <link rel="canonical" href={canonicalUrl} /> : null}
       {seo.noindex ? <meta name="robots" content="noindex,nofollow" /> : null}
     </Helmet>

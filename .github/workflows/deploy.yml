@@ -10,6 +10,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    if: github.ref == 'refs/heads/latest-version'
     runs-on: ubuntu-latest
 
     steps:
@@ -28,6 +29,7 @@ jobs:
       - name: Build app
         run: npm run build
         env:
+          KEEP_APACHE_CONFIG: "1"
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 

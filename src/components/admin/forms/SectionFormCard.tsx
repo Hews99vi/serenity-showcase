@@ -8,7 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 
 export type SectionFieldType = "text" | "textarea" | "email" | "url" | "color" | "switch" | "string-array";
 
-export interface SectionFieldConfig<T extends Record<string, unknown>> {
+export interface SectionFieldConfig<T extends object> {
   key: Extract<keyof T, string>;
   label: string;
   type?: SectionFieldType;
@@ -19,7 +19,7 @@ export interface SectionFieldConfig<T extends Record<string, unknown>> {
   rows?: number;
 }
 
-interface SectionFormCardProps<T extends Record<string, unknown>> {
+interface SectionFormCardProps<T extends object> {
   title: string;
   description?: string;
   initialValues: T;
@@ -30,7 +30,7 @@ interface SectionFormCardProps<T extends Record<string, unknown>> {
   children?: (args: { values: T; setValues: React.Dispatch<React.SetStateAction<T>> }) => ReactNode;
 }
 
-const SectionFormCard = <T extends Record<string, unknown>>({
+const SectionFormCard = <T extends object>({
   title,
   description,
   initialValues,

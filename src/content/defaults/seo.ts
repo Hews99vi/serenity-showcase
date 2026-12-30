@@ -20,21 +20,25 @@ export const pageSeo: Record<
     canonical: baseUrl,
   },
   portfolio: {
+    canonical: new URL("portfolio", baseUrl).href,
     title: "Our Work | Serenity Wedding Films",
     description:
       "Explore our collection of cinematic wedding films. Watch beautiful wedding stories from couples across Sri Lanka.",
   },
   services: {
+    canonical: new URL("services", baseUrl).href,
     title: "Services | Serenity Wedding Films",
     description:
       "Discover our wedding videography services - cinematic wedding films, pre-wedding shoots, homecoming films, and more in Sri Lanka.",
   },
   contact: {
+    canonical: new URL("contact", baseUrl).href,
     title: "Contact Us | Serenity Wedding Films",
     description:
       "Get in touch with Serenity Wedding Films. Book your wedding videography consultation today.",
   },
   testimonials: {
+    canonical: new URL("testimonials", baseUrl).href,
     title: "Client Testimonials | Serenity Wedding Films",
     description:
       "Watch heartfelt testimonials from our couples. Real stories, real emotions captured in cinematic reels.",

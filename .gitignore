@@ -24,3 +24,14 @@ dist-ssr
 *.sw?
 .env
 *.code-workspace
+
+# macOS filesystem metadata
+._*
+.DS_Store
+
+.env.local
+.env.*.local
+.env.*
+!.env.example
+.pages-check.local/
+.wrangler/

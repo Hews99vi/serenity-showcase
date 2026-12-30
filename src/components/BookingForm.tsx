@@ -36,10 +36,10 @@ import { useToast } from "@/hooks/use-toast";
 const formSchema = z.object({
   fullName: z.string().min(2, "Name must be at least 2 characters"),
   partnerName: z.string().optional(),
-  eventDate: z.date({ required_error: "Please select an event date" }),
+  eventDate: z.date({ error: "Please select an event date" }),
   venueLocation: z.string().optional(),
-  eventType: z.string({ required_error: "Please select an event type" }),
-  duration: z.string({ required_error: "Please select approximate duration" }),
+  eventType: z.string({ error: "Please select an event type" }),
+  duration: z.string({ error: "Please select approximate duration" }),
   message: z.string().optional(),
   whatsappNumber: z.string().min(10, "Please enter a valid WhatsApp number"),
   email: z.string().email("Please enter a valid email address"),
@@ -72,10 +72,9 @@ const BookingForm = ({ onSuccess }: BookingFormProps) => {
     },
   });
 
-  const onSubmit = async (data: FormValues) => {
+  const onSubmit = async () => {
     setIsSubmitting(true);
     try {
-      console.log("Form submitted:", data);
       await new Promise((resolve) => setTimeout(resolve, 1500));
       setIsSubmitted(true);
       toast({

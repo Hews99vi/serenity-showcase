@@ -162,7 +162,7 @@ const AdminHomePage = () => {
     );
   }
 
-  const saveSection = async <T extends Record<string, unknown>>(sectionKey: keyof typeof homeSectionDefinitions, content: T) => {
+  const saveSection = async <T extends object>(sectionKey: keyof typeof homeSectionDefinitions, content: T) => {
     const definition = homeSectionDefinitions[sectionKey];
     await upsertSiteSection({
       sectionKey,

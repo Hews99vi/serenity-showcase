@@ -266,7 +266,7 @@ export const fetchAdminPortfolioContent = async (): Promise<AdminPortfolioConten
   };
 };
 
-export const savePortfolioSection = async <T extends Record<string, unknown>>(
+export const savePortfolioSection = async <T extends object>(
   sectionKey: keyof typeof portfolioSectionDefinitions,
   content: T,
 ): Promise<void> => {

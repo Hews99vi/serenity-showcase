@@ -79,7 +79,7 @@ const AdminSitePage = () => {
     );
   }
 
-  const saveAndRefresh = async (callback: () => Promise<void>) => {
+  const saveAndRefresh = async (callback: () => Promise<unknown>) => {
     await callback();
     await invalidateAllContent(queryClient);
   };
