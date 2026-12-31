@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { extname, basename } from "node:path";
 import { publicEnv } from "./public-env.mjs";
-import { videos } from "./videos.mjs";
+import { servedVideos } from "./videos.mjs";
+import { blockPath, blockSize, checkVideoBlocks, firstBlockSize } from "./video-assets.mjs";
 
 const { url, key } = publicEnv();
 const prepare = process.argv.includes("--prepare");
@@ -23,17 +24,32 @@ const stagingHeaders = rules.map((rule, index) => {
   return rule;
 }).join("\n\n") + "\n";
 
-const videoSizes = Object.fromEntries(Object.entries(videos).map(([path, { size }]) => [path, size]));
+const staging = prepare || process.env.PAGES_STAGING !== undefined
+  ? process.env.PAGES_STAGING === "1"
+  : readFileSync("dist/_headers", "utf8") === stagingHeaders;
+const expectedHeaders = staging ? stagingHeaders : productionHeaders;
+const workerHeaders = Object.fromEntries([
+  ...rules[globalRule].split("\n").slice(1),
+  ...rules.find(rule => rule.startsWith("/videos/*\n")).split("\n").slice(1),
+  ...(staging ? [noIndex] : []),
+].map(line => {
+  const separator = line.indexOf(":");
+  return [line.slice(0, separator).trim(), line.slice(separator + 1).trim()];
+}));
 const pagesFiles = {
-  "_worker.js": readFileSync(new URL("./pages-video.mjs", import.meta.url), "utf8") +
-    "\nexport default videoWorker(" + JSON.stringify(videoSizes) + ");\n",
-  "_routes.json": JSON.stringify({ version: 1, include: Object.keys(videos), exclude: [] }, null, 2) + "\n",
+  "_worker.js": [
+    readFileSync(new URL("./pages-video.mjs", import.meta.url), "utf8"),
+    `const blockPath = ${blockPath.toString()};`,
+    `export default videoWorker(${JSON.stringify({ videos: servedVideos, headers: workerHeaders, firstBlockSize, blockSize })});`,
+    "",
+  ].join("\n"),
+  "_routes.json": JSON.stringify({ version: 1, include: Object.keys(servedVideos), exclude: [] }, null, 2) + "\n",
 };
 
 if (prepare) {
   if (!apache) rmSync("dist/.htaccess", { force: true });
   rmSync("dist/FAVICON-SETUP.md", { force: true });
-  writeFileSync("dist/_headers", process.env.PAGES_STAGING === "1" ? stagingHeaders : productionHeaders);
+  writeFileSync("dist/_headers", expectedHeaders);
   if (!apache) {
     for (const [name, content] of Object.entries(pagesFiles)) writeFileSync("dist/" + name, content);
   }
@@ -41,6 +57,8 @@ if (prepare) {
 
 const approved = new Set([".html", ".js", ".css", ".ttf", ".ico", ".jpg", ".png", ".svg", ".mp4", ".txt", ".webmanifest"]);
 const stubs = new Set(["_headers", "index.html", "robots.txt", "site.webmanifest", "og-image.jpg", "favicon.ico"]);
+assert.equal(readFileSync("dist/_headers", "utf8"), expectedHeaders, "Unexpected Pages headers or staging policy in dist");
+const blocks = new Set(apache ? [] : checkVideoBlocks(prepare));
 if (!apache) for (const name of Object.keys(pagesFiles)) stubs.add(name);
 const privileged = /sb_secret_|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{25,}|AKIA[A-Z0-9]{16}|(?:postgres(?:ql)?|ftp):\/\/[^\s/]+:[^\s/]+@/;
 const found = new Set();
@@ -59,9 +77,10 @@ for (const name of readdirSync("dist", { recursive: true })) {
   if (apache && name === ".htaccess") continue;
   assert(!/(^|\/)(\.|node_modules\/|src\/|tests?\/|scripts?\/|\.env)/i.test(name), "Unexpected hidden or development path in dist");
   if (stat.isDirectory()) continue;
-  assert(stat.isFile() && (stubs.has(name) || /^(assets|fonts|videos)\//.test(name) ||
+  const isBlock = blocks.has(name);
+  assert(stat.isFile() && (isBlock || stubs.has(name) || /^(assets|fonts|videos)\//.test(name) ||
     /^(?:favicon|apple-touch-icon|web-app-manifest|placeholder)[\w.-]*$/.test(name)), "Unexpected dist path");
-  assert(name === "_headers" || name === "_routes.json" || approved.has(extname(name)), "Unexpected file type in dist");
+  assert(isBlock || name === "_headers" || name === "_routes.json" || approved.has(extname(name)), "Unexpected file type in dist");
   assert(stat.size > 0 && stat.size <= 25 * 1024 * 1024, "Invalid asset size");
   largest = Math.max(largest, stat.size);
   fileCount++;
@@ -84,18 +103,13 @@ assert.equal(stubs.size, 0, "Required Pages files missing");
 assert.equal(found.size, 2, "Both public settings must be bundled");
 assert(fileCount <= 20000, "Free plan file count exceeded");
 assert(!lstatSync("dist/404.html", { throwIfNoEntry: false }), "Root 404.html disables Pages SPA fallback");
-const generatedHeaders = readFileSync("dist/_headers", "utf8");
-const expectedHeaders = prepare || process.env.PAGES_STAGING !== undefined
-  ? [process.env.PAGES_STAGING === "1" ? stagingHeaders : productionHeaders]
-  : [productionHeaders, stagingHeaders];
-assert(expectedHeaders.includes(generatedHeaders), "Unexpected Pages headers or staging policy in dist");
 if (!apache) {
   for (const [name, content] of Object.entries(pagesFiles)) {
     assert.equal(readFileSync("dist/" + name, "utf8"), content, "Unexpected Pages " + name);
   }
 }
 console.log(fileCount, "files verified, largest bytes:", largest);
-for (const [path, { sha256, size }] of Object.entries(videos)) {
+for (const [path, { sha256, size }] of Object.entries(servedVideos)) {
   for (const directory of ["public", "dist"]) {
     const data = readFileSync(directory + path);
     const digest = createHash("sha256").update(data).digest("hex");

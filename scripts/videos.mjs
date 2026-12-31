@@ -9,3 +9,17 @@ export const videos = {
     sha256: "06cdfdd34305e9efe4d02f8aa2e7b634a3e700a9d88d6196704f4725a68aae62",
   },
 };
+
+// FFmpeg stream-copy editions with the playback index before the media payload.
+export const fastStartVideos = {
+  "/videos/hero-background-faststart.mp4": {
+    size: 17304002,
+    sha256: "a876d5e5a152feafee0a493619652a8e779e6557af4626ebd7a75a70a19f251c",
+  },
+  "/videos/portfolio-hero-faststart.mp4": {
+    size: 18434442,
+    sha256: "0ed011f999291b8761766f7938cf11f02b080156036f0c7e1cf46790bb86c21a",
+  },
+};
+
+export const servedVideos = { ...videos, ...fastStartVideos };

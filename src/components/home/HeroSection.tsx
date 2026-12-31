@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { Play, Mail } from "lucide-react";
 import heroLogo from "@/assets/serenity-hero-logo.png";
 import VideoBackground from "@/components/ui/VideoBackground";
+import { heroMedia } from "@/lib/hero-media";
 import type { HomeHeroSection } from "@/types/content";
 
 interface HeroSectionProps {
@@ -11,9 +12,8 @@ interface HeroSectionProps {
 const HeroSection = ({ content }: HeroSectionProps) => {
   return (
     <section className="relative min-h-screen flex items-center justify-center overflow-hidden">
-      {/* Video Background with smooth loading */}
-      <VideoBackground 
-        src={content.backgroundVideoPath}
+      <VideoBackground
+        {...heroMedia("home", content.backgroundVideoPath)}
         className="md:scale-100 scale-110"
         overlayClassName="bg-gradient-to-t from-charcoal via-charcoal/60 to-charcoal/30"
       />

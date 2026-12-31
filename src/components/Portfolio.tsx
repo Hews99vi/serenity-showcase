@@ -1,3 +1,6 @@
+import YoutubeThumbnail from "@/components/ui/YoutubeThumbnail";
+import VideoBackground from "@/components/ui/VideoBackground";
+import { heroMedia } from "@/lib/hero-media";
 import { useRef, useState } from "react";
 import { AnimatePresence, motion, useInView } from "framer-motion";
 import categoryCultural from "@/assets/category-cultural.jpg";
@@ -43,34 +46,6 @@ const categoryIconMap = {
   palette: Palette,
 } as const;
 
-const PortfolioVideo = ({ src }: { src: string }) => {
-  const [isLoaded, setIsLoaded] = useState(false);
-
-  return (
-    <>
-      <div
-        className={`absolute inset-0 bg-gradient-to-br from-charcoal via-charcoal/95 to-charcoal transition-opacity duration-700 ${
-          isLoaded ? "opacity-0" : "opacity-100"
-        }`}
-      />
-      <video
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
-          isLoaded ? "opacity-100" : "opacity-0"
-        }`}
-        src={src}
-        autoPlay
-        muted
-        loop
-        playsInline
-        preload="auto"
-        onCanPlay={() => setIsLoaded(true)}
-        onLoadedData={() => setIsLoaded(true)}
-        webkit-playsinline="true"
-      />
-    </>
-  );
-};
-
 type CategoryType = "all" | PortfolioCategoryId;
 
 const VideoCard = ({
@@ -107,11 +82,9 @@ const VideoCard = ({
         className="relative aspect-video overflow-hidden cursor-pointer bg-charcoal"
         onClick={() => onPlay(video.youtubeId)}
       >
-        <img
-          src={`https://img.youtube.com/vi/${video.youtubeId}/maxresdefault.jpg`}
+        <YoutubeThumbnail
+          youtubeId={video.youtubeId}
           alt="Wedding film thumbnail"
-          loading="lazy"
-          decoding="async"
           className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-80 transition-opacity duration-500" />
@@ -417,7 +390,7 @@ const Portfolio = ({ hero, intro, categoriesIntro, cta, categories, videos }: Po
               <div className="absolute -inset-6 border border-cream/5 -z-20" />
 
               <div className="relative aspect-[4/3] overflow-hidden">
-                <PortfolioVideo src={intro.heroVideoPath} />
+                <VideoBackground {...heroMedia("portfolio", intro.heroVideoPath)} startWhenVisible />
               </div>
 
               <div className="absolute -bottom-3 -right-3 w-16 h-16 border border-cream/10 flex items-center justify-center">

@@ -3,6 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      html[data-home-entry] #root:empty {
+        min-height: 100vh;
+        background: linear-gradient(#30303055, #303030ee), #303030 url("/videos/hero-background-poster.jpg") center / cover no-repeat;
+      }
+    </style>
+    <script>
+      {
+        const path = location.pathname.replace(/\/+$/, "") || "/";
+        const poster = path === "/" ? "hero-background" : path === "/portfolio" ? "portfolio-hero" : "";
+        if (path === "/") document.documentElement.dataset.homeEntry = "";
+        if (poster) {
+          const preload = document.createElement("link");
+          preload.rel = "preload";
+          preload.as = "image";
+          preload.href = "/videos/" + poster + "-poster.jpg";
+          preload.fetchPriority = "high";
+          document.head.append(preload);
+        }
+      }
+    </script>
 
     <!-- Font Performance -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />

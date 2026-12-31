@@ -15,6 +15,8 @@ const origin = remote ? new URL(remote).origin : "http://localhost:4196";
 async function checkVideo(page, path) {
   const movie = page.locator("video").first();
   await movie.waitFor();
+  const source = path === "/" ? "hero-background" : "portfolio-hero";
+  await page.locator(`img[src="/videos/${source}-poster.jpg"]`).evaluate(image => image.decode());
   await page.waitForFunction(() => {
     const video = document.querySelector("video");
     return video && video.currentTime > 0 && !video.paused && video.videoWidth > 0;
@@ -34,7 +36,7 @@ async function checkVideo(page, path) {
     };
   });
   console.log(path, result.source, result.width, result.height, "seek:", result.seek);
-  assert.equal(result.source, path === "/" ? "/videos/hero-background.mp4" : "/videos/portfolio-hero.mp4");
+  assert.equal(result.source, `/videos/${source}-faststart.mp4`);
   assert(result.inline && result.autoplay && result.muted && result.loop && result.fit === "cover", path + " video attributes");
   assert(result.seek, path + " video did not seek to the requested time");
   await movie.evaluate(video => { video.currentTime = video.duration - 0.5; });
@@ -151,6 +153,19 @@ async function checkLayout(mobile) {
     await page.goto(origin + "/admin/site");
     await page.locator("#admin-email").waitFor();
     console.log("Isolated CMS read failure: default portfolio and protected admin verified");
+
+    await page.route("**/videos/portfolio-hero-faststart.mp4", route => route.abort());
+    await page.route(/\/vi\/[^/]+\/(?:maxresdefault|hqdefault)\.jpg$/, route => route.fulfill({ status: 404 }));
+    await page.goto(origin + "/portfolio", { waitUntil: "domcontentloaded" });
+    const poster = page.locator('img[src="/videos/portfolio-hero-poster.jpg"]');
+    await poster.evaluate(image => image.decode());
+    await page.waitForFunction(() => document.querySelector("video")?.error?.code);
+    assert.equal(await page.locator("video").first().evaluate(video => getComputedStyle(video).opacity), "0");
+    const thumbnail = page.getByAltText("Wedding film thumbnail")
+      .or(page.getByRole("img", { name: "Wedding film thumbnail unavailable" })).first();
+    await thumbnail.scrollIntoViewIfNeeded();
+    await page.getByRole("img", { name: "Wedding film thumbnail unavailable" }).first().waitFor();
+    console.log("Video failure retains poster; missing YouTube images reach the fallback");
   }
   await context.close();
   console.log("Navigation, refresh, 404, admin protection and public reads passed");

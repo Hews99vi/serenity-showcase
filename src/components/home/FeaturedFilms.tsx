@@ -1,6 +1,7 @@
-import { motion } from "framer-motion";
+import YoutubeThumbnail from "@/components/ui/YoutubeThumbnail";
+import { motion, useInView } from "framer-motion";
 import { Play, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { PortfolioItem, SectionIntro } from "@/types/content";
 
@@ -14,6 +15,8 @@ const toNumericId = (id: string) => Number(id.replace(/\D/g, ""));
 const FeaturedFilms = ({ intro, films }: FeaturedFilmsProps) => {
   const [activeVideo, setActiveVideo] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const previewVisible = useInView(previewRef, { once: true });
   const sortedFilms = [...films].sort(
     (a, b) => (a.homeFeatureOrder ?? Number.MAX_SAFE_INTEGER) - (b.homeFeatureOrder ?? Number.MAX_SAFE_INTEGER),
   );
@@ -110,15 +113,23 @@ const FeaturedFilms = ({ intro, films }: FeaturedFilmsProps) => {
             onMouseEnter={() => setHoveredId(toNumericId(primaryFilm.id))}
             onMouseLeave={() => setHoveredId(null)}
           >
-            <div className="relative aspect-video overflow-hidden">
-              <iframe
-                src={`https://www.youtube-nocookie.com/embed/${primaryFilm.youtubeId}?autoplay=1&mute=1&controls=0&showinfo=0&rel=0&loop=1&playlist=${primaryFilm.youtubeId}&playsinline=1`}
-                className="w-full h-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-                loading="lazy"
-                title={primaryFilm.homeTitle ?? primaryFilm.coupleName}
-              />
+            <div ref={previewRef} className="relative aspect-video overflow-hidden">
+              {previewVisible ? (
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${primaryFilm.youtubeId}?autoplay=1&mute=1&controls=0&showinfo=0&rel=0&loop=1&playlist=${primaryFilm.youtubeId}&playsinline=1`}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  loading="lazy"
+                  title={primaryFilm.homeTitle ?? primaryFilm.coupleName}
+                />
+              ) : (
+                <YoutubeThumbnail
+                  youtubeId={primaryFilm.youtubeId}
+                  alt={primaryFilm.homeTitle ?? primaryFilm.coupleName}
+                  className="w-full h-full object-cover"
+                />
+              )}
 
               <div className="absolute inset-0 bg-gradient-to-t from-charcoal via-charcoal/30 to-transparent pointer-events-none" />
               <div className="absolute inset-0 bg-gradient-to-r from-charcoal/50 via-transparent to-charcoal/50 pointer-events-none" />
@@ -147,7 +158,7 @@ const FeaturedFilms = ({ intro, films }: FeaturedFilmsProps) => {
         <div className="grid md:grid-cols-2 gap-4 md:gap-8">
           {secondaryFilms.map((film, index) => {
             const filmId = toNumericId(film.id);
-            const thumbnail = `https://img.youtube.com/vi/${film.youtubeId}/maxresdefault.jpg`;
+
 
             return (
               <motion.div
@@ -174,12 +185,10 @@ const FeaturedFilms = ({ intro, films }: FeaturedFilmsProps) => {
                         title={film.homeTitle ?? film.coupleName}
                       />
                     ) : (
-                      <motion.img
-                        src={thumbnail}
+                      <YoutubeThumbnail
+                        youtubeId={film.youtubeId}
                         alt={film.homeTitle ?? film.coupleName}
                         className="w-full h-full object-cover"
-                        initial={{ scale: 1 }}
-                        transition={{ duration: 0.7 }}
                       />
                     )}
 

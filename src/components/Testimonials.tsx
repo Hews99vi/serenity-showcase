@@ -1,3 +1,4 @@
+import YoutubeThumbnail from "@/components/ui/YoutubeThumbnail";
 import { useMemo, useState } from "react";
 import { ArrowRight, Play, Quote, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -70,11 +71,9 @@ const Testimonials = ({ intro, testimonials }: TestimonialsProps) => {
                       />
                     ) : (
                       <>
-                        <img
-                          src={`https://img.youtube.com/vi/${testimonial.youtubeId}/maxresdefault.jpg`}
+                        <YoutubeThumbnail
+                          youtubeId={testimonial.youtubeId}
                           alt={testimonial.coupleName}
-                          loading="lazy"
-                          decoding="async"
                           className="absolute inset-0 w-full h-full object-cover"
                         />
 
@@ -135,11 +134,9 @@ const Testimonials = ({ intro, testimonials }: TestimonialsProps) => {
                       />
                     ) : (
                       <>
-                        <img
-                          src={`https://img.youtube.com/vi/${testimonial.youtubeId}/maxresdefault.jpg`}
+                        <YoutubeThumbnail
+                          youtubeId={testimonial.youtubeId}
                           alt={testimonial.coupleName}
-                          loading="lazy"
-                          decoding="async"
                           className="absolute inset-0 w-full h-full object-cover"
                         />
 

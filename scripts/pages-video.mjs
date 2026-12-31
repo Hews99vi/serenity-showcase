@@ -9,87 +9,115 @@ function parseRange(value, size) {
   return start <= end ? { start, end } : false;
 }
 
-function matchesIfRange(value, headers) {
-  if (value === null) return true;
-  // If-Range requires a strong ETag or an exact Last-Modified date.
-  return value.startsWith('"')
-    ? value === headers.get("etag")
-    : value === headers.get("last-modified");
-}
-
-function sliceBody(body, start, end) {
-  const reader = body.getReader();
-  let offset = 0;
-
-  // The binding supplies a full stream. Skip the prefix and cancel the unread tail.
-  return new ReadableStream({
-    async pull(controller) {
-      while (offset <= end) {
-        const { done, value } = await reader.read();
-        if (done) throw new Error("Video ended before the requested range");
-        const next = offset + value.byteLength;
-        if (next > start) {
-          controller.enqueue(value.subarray(Math.max(0, start - offset), end + 1 - offset));
-        }
-        offset = next;
-        if (offset > end) {
-          controller.close();
-          await reader.cancel();
-        }
-        if (offset > start) return;
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason);
-    },
+function matchesETag(value, etag, weak = false) {
+  return value === "*" || value.split(",").some(tag => {
+    const candidate = tag.trim();
+    return (weak ? candidate.replace(/^W\//, "") : candidate) === etag;
   });
 }
 
-function videoWorker(sizes) {
+async function readBlock(assets, url, size, signal) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await assets.fetch(new Request(url, {
+        headers: { "Accept-Encoding": "identity" }, signal,
+      }));
+      if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("application/octet-stream")) {
+        await response.body?.cancel();
+        throw new Error("Video block unavailable");
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength !== size) throw new Error("Incomplete video block");
+      return bytes;
+    } catch (error) {
+      if (signal.aborted || attempt === 1) throw error;
+    }
+  }
+}
+
+function videoWorker({ videos, headers: videoHeaders, firstBlockSize, blockSize }) {
+  const blockIndex = offset => offset < firstBlockSize ? 0 : 1 + Math.floor((offset - firstBlockSize) / blockSize);
+
   return {
     async fetch(request, env) {
-      const size = sizes[new URL(request.url).pathname];
-      if (!size || !["GET", "HEAD"].includes(request.method)) return env.ASSETS.fetch(request);
+      const url = new URL(request.url);
+      const video = videos[url.pathname];
+      if (!video || !["GET", "HEAD"].includes(request.method)) return env.ASSETS.fetch(request);
 
-      const upstream = new Request(request);
-      upstream.headers.delete("range");
-      upstream.headers.delete("if-range");
-      upstream.headers.set("Accept-Encoding", "identity");
-      const asset = await env.ASSETS.fetch(upstream);
-      if (asset.status !== 200) return asset;
-
-      const headers = new Headers(asset.headers);
-      if (headers.get("content-type")?.split(";")[0] !== "video/mp4" ||
-          (headers.has("content-encoding") && headers.get("content-encoding") !== "identity") ||
-          (headers.has("content-length") && Number(headers.get("content-length")) !== size)) {
-        await asset.body?.cancel();
-        return new Response(null, { status: 502, headers: { "Cache-Control": "no-store" } });
+      const { size, sha256 } = video;
+      const etag = `"sha256-${sha256}"`;
+      const headers = new Headers({
+        ...videoHeaders,
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Content-Type": "video/mp4",
+        ETag: etag,
+      });
+      const ifMatch = request.headers.get("if-match");
+      if (ifMatch && !matchesETag(ifMatch, etag)) {
+        return new Response(null, { status: 412, headers });
       }
-      headers.delete("content-length");
-      headers.set("Accept-Ranges", "bytes");
-
+      const ifNoneMatch = request.headers.get("if-none-match");
+      if (ifNoneMatch && matchesETag(ifNoneMatch, etag, true)) {
+        return new Response(null, { status: 304, headers });
+      }
       if (request.method === "HEAD") {
         headers.set("Content-Length", String(size));
         return new Response(null, { headers });
       }
-      const range = matchesIfRange(request.headers.get("if-range"), headers)
-        ? parseRange(request.headers.get("range"), size)
-        : null;
 
+      // The versioned representation emits a strong ETag and no Last-Modified date.
+      const ifRange = request.headers.get("if-range");
+      const range = ifRange === null || ifRange === etag ? parseRange(request.headers.get("range"), size) : null;
       if (range === false) {
-        await asset.body.cancel();
         headers.set("Content-Range", `bytes */${size}`);
         headers.set("Cache-Control", "no-store");
         return new Response(null, { status: 416, headers });
       }
-      if (!range) {
-        return new Response(asset.body.pipeThrough(new FixedLengthStream(size)), { headers });
+
+      const { start, end } = range || { start: 0, end: size - 1 };
+      const first = blockIndex(start);
+      const last = blockIndex(end);
+      const abort = new AbortController();
+      const signal = AbortSignal.any([request.signal, abort.signal]);
+      async function getPart(index) {
+        const offset = index === 0 ? 0 : firstBlockSize + (index - 1) * blockSize;
+        const length = Math.min(size - offset, index === 0 ? firstBlockSize : blockSize);
+        const bytes = await readBlock(env.ASSETS, new URL(blockPath(sha256, index), url), length, signal);
+        return bytes.subarray(Math.max(0, start - offset), Math.min(length, end + 1 - offset));
       }
 
-      const { start, end } = range;
-      headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
-      const body = sliceBody(asset.body, start, end).pipeThrough(new FixedLengthStream(end + 1 - start));
-      return new Response(body, { status: 206, headers });
+      // Validate the first block before committing a success status. Later blocks are read
+      // with backpressure and retried independently, without reading the skipped prefix.
+      let initial;
+      try {
+        initial = await getPart(first);
+      } catch {
+        headers.set("Cache-Control", "no-store");
+        headers.delete("Accept-Ranges");
+        return new Response(null, { status: 502, headers });
+      }
+      const status = range ? 206 : 200;
+      if (range) headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+      if (first === last) return new Response(initial, { status, headers });
+
+      let index = first + 1;
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(initial);
+          initial = undefined;
+        },
+        async pull(controller) {
+          const bytes = await getPart(index++);
+          if (signal.aborted) return;
+          controller.enqueue(bytes);
+          if (index > last) controller.close();
+        },
+        cancel(reason) {
+          abort.abort(reason);
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body.pipeThrough(new FixedLengthStream(end + 1 - start)), { status, headers });
     },
   };
 }

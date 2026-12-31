@@ -1,5 +1,106 @@
 # Serenity Wedding Films Cloudflare migration
 
+## Playback reliability and cold-start follow-up
+
+**Ready for an approved staging trial after local verification.** The live Pages project still serves `981b776`. This work is uncommitted. Neither the Cloudflare account, Supabase data, nor the production DNS was changed.
+
+### Confirmed causes
+
+- HTTP/2 reproduced the reported `206` followed by `INTERNAL_ERROR` in three rounds of parallel requests. In each round the original homepage range `17268736–17304713` returned zero of 35,978 advertised bytes, and the portfolio range starting at `18415616` returned zero of 19,522. The open-ended `0-` requests also terminated early. HTTP/1.1 reproduced the portfolio truncation with curl error 18, so HTTP/2's error reflects an incomplete body. A 1,024-byte opening slice and a 1 MiB portfolio prefix completed in separate probes.
+- Four fresh Chromium contexts covered both paths on desktop and Pixel 7 emulation, with cold navigation and an immediate reload. The old release produced 151 non-canceled HTTP/2 video failures across the eight visits and no first frame within the 18-second playback window. The first request typically delivered an initial prefix, then the browser canceled it and repeatedly requested the tail. Those normal browser cancellations were counted separately.
+- The deployed worker removed the upstream `Range`, read the complete asset, and discarded up to 18 MB to reach a small tail. It sent success before the body was available. Its `FixedLengthStream` could enforce the promised byte count, but could not repair an interrupted upstream transfer. The edge reset and full-prefix dependency are directly evidenced. Worker telemetry was unavailable to determine whether an invocation hit the CPU limit, a binding stream failed, or cancellation or backpressure contributed inside Cloudflare. [FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/#fixedlengthstream) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+- Both originals put their `moov` playback index after `mdat`. Both React hooks immediately expose default content while Supabase reads proceed in parallel. Current public CMS data uses the two default MP4 paths, so the observed retries were native range requests to the same URL. The portfolio route's lazy JavaScript and the homepage's intro splash add independent presentation time.
+
+### Media and worker changes
+
+| Track | Encoding and duration | Original `moov` byte offset | Fast-start |
+| --- | --- | ---: | --- |
+| Homepage | H.264 High, 4:2:0, 1920×1080, 25 fps, 5.04 Mb/s, 27.44 s | 17,294,923 | Offset 32, 17,304,002 bytes |
+| Portfolio | H.264 High 4:2:2, 1920×1080, 25 fps, 5.50 Mb/s, 26.80 s | 18,425,518 | Offset 32, 18,434,442 bytes |
+
+Each source has 17 keyframes separated by 1.04–2.20 seconds and contains no audio. The separate `*-faststart.mp4` files were made with FFmpeg 8.1 stream copy. FFprobe matched every encoded video packet's SHA-256, timestamps, duration, byte size and flags with its original. The two original SHA-256 values are still the pinned values below. Commands used for each source, from the repository root:
+
+```sh
+for source in public/videos/hero-background.mp4 public/videos/portfolio-hero.mp4
+do
+  stem=${source%.mp4}
+  ffmpeg -n -i "$source" -map 0:v:0 -map_metadata 0 -c copy -movflags +faststart "$stem-faststart.mp4"
+  ffmpeg -n -ss 0.56 -i "$source" -frames:v 1 -vf 'scale=1280:-2' -q:v 3 "$stem-poster.jpg"
+done
+```
+
+The build verifies and generates immutable, digest-addressed blocks, starting with 256 KiB and then at most 1 MiB each. A 19,522-byte portfolio tail needs one block fetch and never reads the prefix. The worker validates actual block length, retries a failed block once, and returns 502 if it cannot obtain the first block before sending a success status. Single-block responses use their verified byte buffer directly. Larger responses read one block at a time with backpressure and use a fixed-length response. Client cancellation stops later fetches. A strong content ETag supplies consistent GET, HEAD, If-Range, If-Match, 304 and 416 behavior. The existing originals and their public URLs remain available. Only the four MP4 routes invoke Functions.
+
+The biggest representation uses 19 asset reads, or up to 38 attempts if every block needs one retry, within the Workers Free limit of 50 subrequests per request. At most one block fetch is outstanding per invocation, and short tails avoid repeated prefix reads. The production edge still needs verification against the Free plan's 10 ms CPU and 128 MB isolate memory limits. There is no new service or billing dependency. An exhausted late block can still interrupt an already-started response. Pages validates the app header rules, keeps static blocks outside the Worker route, and the Apache build skips block generation. [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) · [Pages Functions pricing](https://developers.cloudflare.com/pages/functions/pricing/)
+
+The two JPEG posters are extracted at 0.56 s and are 69,985 and 106,724 bytes. The active route preloads its poster, and the homepage's brief branded intro shows the same scene from the start. A poster stays in place until the video presents frames and returns if playback fails. The original layout, muted inline looping, and CMS overrides remain available. A narrow viewport delays the portfolio video until its frame enters view. The homepage featured YouTube preview also waits for visibility. Live thumbnail probes found HTTP 404 at both maxres and HQ for `gINkgjJelU4`, `fSSQLuejmzg`, and `TDn7u81K-jU`. The public cards try HQ once and then show an accessible film icon. This does not change the availability of those YouTube videos.
+
+### Measurements and release checks
+
+Controlled A/B uses the previous and current builds in Wrangler 4.177.0 over loopback, Chrome desktop and Pixel 7 emulation, two independent contexts per route and build, a first visit and an immediate reload in each context, 90 ms simulated latency, and 750 kB/s download throughput. Embeds were blocked for measurement. MP4 payload was sampled when playback advanced past 0.1 seconds and excludes the poster. The first-frame timestamp comes from the video frame callback. Seek is the measured jump to 82% of the video, performed after first playback. Each cell is the mean of two runs.
+
+| Device and route | Cache | First frame, ms | Playing, ms | Startup MP4 payload, kB | Seek, ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Desktop home | Cold | 1,912 → 1,718 | 1,858 → 1,694 | 293 → 239 | 2,421 → 2,452 |
+| Desktop home | Reload | 307 → 309 | 285 → 284 | 306 → 290 | 130 → 130 |
+| Desktop portfolio | Cold | 5,716 → 3,853 | 5,669 → 3,809 | 1,913 → 608 | 415 → 400 |
+| Desktop portfolio | Reload | 331 → 355 | 302 → 328 | 1,929 → 677 | 131 → 122 |
+| Mobile home | Cold | 1,919 → 1,731 | 1,849 → 1,689 | 280 → 239 | 2,424 → 2,453 |
+| Mobile home | Reload | 313 → 292 | 283 → 257 | 296 → 273 | 211 → 128 |
+| Mobile portfolio | Cold | 5,487 → 3,873 | 5,440 → 3,828 | 1,917 → 609 | 417 → 403 |
+| Mobile portfolio | Reload | 330 → 326 | 299 → 296 | 1,950 → 657 | 135 → 121 |
+
+Both local builds had zero non-canceled video failures and successful seeks in all 16 measured visits per build. Neither recorded a stalled or waiting event in these runs. The cold candidate used two MP4 requests per visit including the test seek, versus four with the old build. The first fast-start attempt using native autoplay alone was slower on the homepage despite earlier decoded data. Starting muted playback on `loadeddata` removed that buffering delay in the final candidate. Warm timing moved little overall and desktop portfolio reload playback was 26 ms slower in this small sample. The local transfer improvements do not predict Cloudflare edge throughput.
+
+The extended Pages check passed over local Wrangler HTTP/1.1 and over a loopback TLS HTTP/2 front end connected to Wrangler. It verified actual bytes on the exact legacy tail requests, concurrent same-connection requests, a canceled open-ended request followed by repeats, cross-block ranges, full original and fast-start integrity, and conditional responses. Fault-injection unit tests verified first-block recovery, exhaustion before success, and client cancellation. The Chrome smoke suite verified all five routes, anonymous CMS reads, admin redirects, autoplay, seek and loop on both videos, plus the poster and thumbnail failure states. Desktop Chrome and iPhone-emulated WebKit screenshots were reviewed. WebKit 27.2 played and sought both 1080p files with desktop and iPhone emulation. On a 360×600 Chrome viewport the portfolio requested no MP4 until its frame was scrolled into view. Safari WebDriver access was disabled on the host. Physical iOS Safari and the real Pages edge candidate remain unverified.
+
+The staging release suite and anonymous CMS check passed. Both npm audits found zero vulnerabilities, TypeScript passed, and lint reported nine existing warnings. The production-mode Pages check passed for public indexing and admin noindex. The Apache build retained `.htaccess` and omitted the Pages Worker and block files. The Pages build has 133 files, with the largest at 18,435,138 bytes, and the Apache build has 57 files. Package manifests and Namecheap FTP configuration are unchanged. Both original files were rehashed after all builds.
+
+Raw local measurement logs are under `.pages-check.local/video-reliability/`. The reproducible runner is `scripts/measure-video.mjs`. Use a fresh browser context for a cold measurement and treat immediate reloads as warmed visits, not a guarantee that a complete MP4 was cached.
+
+### Next deployment and rollback
+
+Use the existing Pages project and the `cloudflare-migration` branch. A push may start the Git-connected staging deployment before GitHub Actions completes. If the validation job must finish first, pause the existing automatic Pages builds before pushing and resume or retry the approved SHA after CI. The following commands require approval because they publish a new staging revision.
+
+```sh
+git branch --show-current
+git status --short --branch
+git add -- .github/workflows/validate-pages.yml CLOUDFLARE_MIGRATION_REPORT.md index.html public/_headers \
+  public/videos/hero-background-faststart.mp4 public/videos/hero-background-poster.jpg \
+  public/videos/portfolio-hero-faststart.mp4 public/videos/portfolio-hero-poster.jpg \
+  scripts/check-dist.mjs scripts/check-pages.mjs scripts/measure-video.mjs scripts/pages-video.mjs \
+  scripts/smoke.mjs scripts/test-video-worker.mjs scripts/video-assets.mjs scripts/videos.mjs \
+  src/components/Portfolio.tsx src/components/SplashScreen.tsx src/components/Testimonials.tsx \
+  src/components/home/FeaturedFilms.tsx src/components/home/HeroSection.tsx \
+  src/components/ui/VideoBackground.tsx src/components/ui/YoutubeThumbnail.tsx \
+  src/lib/hero-media.ts src/pages/TestimonialsPage.tsx
+git diff --cached --check
+git diff --cached --stat
+git commit -m "fix(media): make hero ranges reliable and speed up startup"
+git rev-parse HEAD
+git push origin HEAD:refs/heads/cloudflare-migration
+```
+
+Keep Node from `.node-version`, `npm run build`, output `dist`, `SKIP_DEPENDENCY_INSTALL=1`, `PAGES_STAGING=1`, and the existing browser-safe Supabase environment. Match the Pages and GitHub Actions deployment SHA. Run the following from the same checkout and build configuration after the approved staging deployment.
+
+```sh
+PAGES_ORIGIN="https://DEPLOYMENT-HASH.serenity-wedding-films.pages.dev"
+PAGES_STAGING=1 npm run build
+npm run check:pages -- "$PAGES_ORIGIN"
+npm run smoke -- "$PAGES_ORIGIN"
+VIDEO_MEASURE_RUNS=2 node scripts/measure-video.mjs "$PAGES_ORIGIN"
+curl --http2 -fSs -o /dev/null -w 'HTTP %{http_code}: %{size_download} bytes\n' \
+  -H 'Range: bytes=18415616-' "$PAGES_ORIGIN/videos/portfolio-hero.mp4"
+```
+
+Also verify recent Cloudflare Function errors and CPU use, both routes in real incognito Safari/iOS on the staging HTTPS origin, initial poster rendering, and near-end seeking on a cold connection. Require complete ranges and no recurrent transport failures before promotion. The portfolio's existing 4:2:2 encoding may be unsupported on some devices. The poster fallback preserves the layout there, and wider codec support would require a separately approved re-encode. Playback can still buffer on connections that cannot sustain the original source bitrate.
+
+If the approved staging release regresses, roll back using the previous production deployment in the Pages staging project. Revision `981b776` restores the previous security behavior and also restores the known incomplete video delivery. Recheck the affected routes after rollback. Production TLS, booking delivery, and the earlier cutover gates below still apply. [Pages rollback procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/)
+
+---
+
+## Earlier Pages security and migration pass
+
 **Production cutover is blocked.** This pass prepared and tested source fixes in the Serenity-Cloudflare worktree on `cloudflare-migration`, starting from the clean published revision `f77845868ad1149fdca51262c42bf33cc59c126f`. The [current Pages project](https://serenity-wedding-films.pages.dev/) still serves the previous build. The candidate requires an approved staging deployment, public release verification, and acceptance of the remaining gates below. There were no Git commits, pushes, deployments, account changes, DNS changes, uploads, or CMS writes.
 
 ## 1. Missing security headers

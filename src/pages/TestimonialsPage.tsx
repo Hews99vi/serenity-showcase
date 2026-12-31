@@ -1,3 +1,4 @@
+import YoutubeThumbnail from "@/components/ui/YoutubeThumbnail";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ChevronDown, Heart, Quote, Volume2, VolumeX, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -59,8 +60,8 @@ const TestimonialReel = ({ testimonial }: { testimonial: Testimonial }) => {
         <div className="absolute inset-0 bg-gradient-to-t from-charcoal/80 via-transparent to-charcoal/30 pointer-events-none opacity-60" />
 
         {!isLoaded && (
-          <img
-            src={`https://img.youtube.com/vi/${testimonial.youtubeId}/maxresdefault.jpg`}
+          <YoutubeThumbnail
+            youtubeId={testimonial.youtubeId}
             alt={testimonial.coupleName}
             className="absolute inset-0 w-full h-full object-cover"
           />

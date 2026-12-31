@@ -2,125 +2,95 @@ import { useEffect, useRef, useState } from "react";
 
 interface VideoBackgroundProps {
   src: string;
+  poster: string;
   className?: string;
   overlayClassName?: string;
+  startWhenVisible?: boolean;
 }
 
-const VideoBackground = ({ src, className = "", overlayClassName }: VideoBackgroundProps) => {
+function HeroVideo({ src, className }: Pick<VideoBackgroundProps, "src" | "className">) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const frameRequest = useRef<number | undefined>(undefined);
+  const [showVideo, setShowVideo] = useState(false);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
-
-    // Check if video is already loaded (cached)
-    if (video.readyState >= 3) {
-      setIsLoaded(true);
-    }
-
-    // Force play on mobile - handle autoplay restrictions
-    const playVideo = async () => {
-      try {
-        // Ensure video is muted for autoplay
-        video.muted = true;
-        video.volume = 0;
-        video.defaultMuted = true;
-        
-        // Attempt to play
-        const playPromise = video.play();
-        
-        if (playPromise !== undefined) {
-          await playPromise;
-          setIsLoaded(true);
-        }
-      } catch (error) {
-        console.warn('Initial autoplay failed, waiting for user interaction:', error);
-        
-        // Fallback: wait for any user interaction
-        const handleInteraction = async () => {
-          try {
-            await video.play();
-            setIsLoaded(true);
-            document.removeEventListener('touchstart', handleInteraction);
-            document.removeEventListener('click', handleInteraction);
-            document.removeEventListener('scroll', handleInteraction);
-          } catch (e) {
-            console.error('Video play failed after interaction:', e);
-          }
-        };
-        
-        document.addEventListener('touchstart', handleInteraction, { once: true, passive: true });
-        document.addEventListener('click', handleInteraction, { once: true });
-        document.addEventListener('scroll', handleInteraction, { once: true, passive: true });
-      }
-    };
-
-    // Wait for video to be ready
-    if (video.readyState >= 2) {
-      playVideo();
-    } else {
-      video.addEventListener('loadeddata', playVideo, { once: true });
-    }
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && video.paused && !hasError) {
-        playVideo();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    
     return () => {
-      video.removeEventListener('loadeddata', playVideo);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (frameRequest.current !== undefined) video?.cancelVideoFrameCallback?.(frameRequest.current);
     };
-  }, [hasError]);
-
-  const handleCanPlay = () => {
-    setIsLoaded(true);
-  };
-
-  const handleError = (e: React.SyntheticEvent<HTMLVideoElement, Event>) => {
-    console.error('Video loading error:', e);
-    setHasError(true);
-    setIsLoaded(true); // Show overlay if video fails
-  };
+  }, []);
 
   return (
-    <div className="absolute inset-0 overflow-hidden">
-      {/* Gradient placeholder - visible while video loads */}
-      <div 
-        className={`absolute inset-0 bg-gradient-to-br from-charcoal via-charcoal/95 to-charcoal transition-opacity duration-1000 ${isLoaded && !hasError ? 'opacity-0' : 'opacity-100'}`}
+    <video
+      ref={videoRef}
+      src={src}
+      className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-500 motion-reduce:transition-none ${showVideo ? "opacity-100" : "opacity-0"} ${className ?? ""}`}
+      muted
+      autoPlay
+      loop
+      playsInline
+      preload="auto"
+      aria-hidden="true"
+      disablePictureInPicture
+      disableRemotePlayback
+      onLoadedData={({ currentTarget }) => {
+        // Start from the first decoded data instead of waiting for the autoplay buffer heuristic.
+        if (currentTarget.paused) void currentTarget.play().catch(() => {});
+      }}
+      onPlaying={({ currentTarget }) => {
+        if (showVideo || frameRequest.current !== undefined) return;
+        if (typeof currentTarget.requestVideoFrameCallback === "function") {
+          frameRequest.current = currentTarget.requestVideoFrameCallback(() => {
+            frameRequest.current = undefined;
+            setShowVideo(true);
+          });
+        } else {
+          setShowVideo(true);
+        }
+      }}
+      onError={({ currentTarget }) => {
+        if (frameRequest.current !== undefined) currentTarget.cancelVideoFrameCallback?.(frameRequest.current);
+        frameRequest.current = undefined;
+        setShowVideo(false);
+      }}
+    />
+  );
+}
+
+const VideoBackground = ({
+  src, poster, className = "", overlayClassName, startWhenVisible = false,
+}: VideoBackgroundProps) => {
+  const container = useRef<HTMLDivElement>(null);
+  const [canStart, setCanStart] = useState(!startWhenVisible);
+
+  useEffect(() => {
+    const element = container.current;
+    if (canStart || !element) return;
+    if (typeof IntersectionObserver !== "function") {
+      setCanStart(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setCanStart(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [canStart]);
+
+  return (
+    <div ref={container} className="absolute inset-0 overflow-hidden bg-charcoal">
+      <img
+        src={poster}
+        alt=""
+        fetchPriority="high"
+        decoding="async"
+        className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${className}`}
       />
-      
-      {/* Video with fade-in */}
-      <video
-        ref={videoRef}
-        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-1000 ${isLoaded && !hasError ? 'opacity-100' : 'opacity-0'} ${className}`}
-        autoPlay
-        muted
-        loop
-        playsInline
-        preload="metadata"
-        aria-hidden="true"
-        onCanPlay={handleCanPlay}
-        onLoadedData={handleCanPlay}
-        onError={handleError}
-        webkit-playsinline="true"
-        x-webkit-airplay="deny"
-        disablePictureInPicture
-        disableRemotePlayback
-      >
-        <source src={src} type="video/mp4" />
-        Your browser does not support the video tag.
-      </video>
-      
-      {/* Optional overlay */}
-      {overlayClassName && (
-        <div className={`absolute inset-0 ${overlayClassName}`} />
-      )}
+      {canStart && <HeroVideo key={src} src={src} className={className} />}
+      {overlayClassName && <div className={`absolute inset-0 ${overlayClassName}`} />}
     </div>
   );
 };

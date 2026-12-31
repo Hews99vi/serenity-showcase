@@ -40,6 +40,7 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: "false"
         run: |
+          node --test scripts/test-video-worker.mjs
           wrangler="$(npm exec --yes --package=wrangler@4.177.0 -- which wrangler)"
           "$wrangler" pages dev dist --ip 127.0.0.1 --port 4189 --inspector-port 0 --compatibility-date 2026-12-17 &
           wrangler_pid=$!
