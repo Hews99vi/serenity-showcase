@@ -1,133 +1,122 @@
-# Serenity Wedding Films | Cloudflare Pages migration
+# Serenity Wedding Films Cloudflare migration
 
-**Release decision: ready to request a temporary, isolated Pages deployment. Production cutover is blocked.** No deployment, Git publication, DNS work, external account changes or database writes took place. The local Pages emulator failed the strict release check for two security headers and both MP4 byte ranges. The new remote gate must pass on a real Pages URL before a cutover decision.
+**Production cutover is blocked.** This pass prepared and tested source fixes in the Serenity-Cloudflare worktree on `cloudflare-migration`, starting from the clean published revision `f77845868ad1149fdca51262c42bf33cc59c126f`. The [current Pages project](https://serenity-wedding-films.pages.dev/) still serves the previous build. The candidate requires an approved staging deployment, public release verification, and acceptance of the remaining gates below. There were no Git commits, pushes, deployments, account changes, DNS changes, uploads, or CMS writes.
 
-## 1. Revision and scope
+## 1. Missing security headers
 
-The local serenity-showcase worktree is on `cloudflare-migration` at `e3513ff`. This ID identifies the base **only**. The release includes uncommitted edits and new files. A Git-connected build cannot see those edits yet. No scope-specific AGENTS.md was present in the project. I verified the branch, remote, ignored local env file, lock, previous dependency and application changes and tracked MP4s. The shared production checkout was outside this work.
+GET and HEAD on the public staging homepage returned HTTP 200 with `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `X-Robots-Tag: noindex, nofollow`. Both omitted `X-Frame-Options` and `Permissions-Policy`. The public admin login also had `Cache-Control: no-store` and two copies of the robots directives. Its app entry matched the local baseline.
 
-**Inspected** Git status and diffs, existing verification report and dependency tree, README, package manifests and both lockfiles, ESLint, TypeScript and Vite config, `index.html`, `public/`, `dist/`, the hosting workflow, `src/App.tsx`, `AnimatedRoutes`, page metadata and hooks, public pages, default content, booking handler, video players, portfolio images, CMS services, Supabase client, auth provider, admin login and guards, and `supabase/migrations/001_content_schema.sql`.
+The original staging build appended a second `/*` block to `public/_headers` after Vite copied it to `dist`. In a controlled Wrangler 4.177.0 comparison, the original eight-rule file reproduced both omissions even though Wrangler parsed all eight rules as valid. With the same entry document and a single global block, both headers returned on the homepage, admin login, and static files. The admin response had exactly one robots header value. Cloudflare documents how matching rules combine header values. The experiment establishes the duplicate pattern as the local trigger and matches the live symptom. The exact internal Pages edge processing and dashboard overrides remain unverified until the candidate is deployed. [Pages header rules](https://developers.cloudflare.com/pages/configuration/headers/)
 
-### New files including this report
-`.github/workflows/validate-pages.yml`, `.node-version`, `CLOUDFLARE_MIGRATION_REPORT.md`, `public/_headers`, `scripts/check-cms.mjs`, `scripts/check-config.mjs`, `scripts/check-dist.mjs`, `scripts/check-pages.mjs`, `scripts/prebuild.mjs`, `scripts/public-env.mjs`, `scripts/routes.mjs`, `scripts/smoke.mjs`, `scripts/videos.mjs`, `src/lib/supabaseConfig.mjs`
+Build preparation now writes the full header file from source and validates the exact artifact. With `PAGES_STAGING=1`, the global block carries the four security headers plus `X-Robots-Tag: noindex, nofollow`. Production mode leaves global robots directives unset and applies `noindex, nofollow` to `/admin*`. The browser can still apply intentional CMS per-page robots metadata. Both builds keep admin `no-store`, entry HTML revalidation, immutable hashed assets, one-hour video caching with revalidation, and one-day font caching with revalidation. The root SPA fallback is retained. Unknown URLs still return the app shell with HTTP 200 and render the React 404 view.
 
-### Updated in this pass
-`.gitignore` protects environment and local test data. ESLint skips scratch output and macOS metadata. `package.json` and `package-lock.json` add the validation commands and Playwright Core 1.66.1 as a development dependency. The previous lockfile inventory below predates this addition. `src/lib/supabase.ts` guards initialization. `index.html`, `src/components/SeoTags.tsx` and `src/content/defaults/seo.ts` fix duplicate descriptions and canonical tags and the homepage URL inherited by deep links. React Helmet now manages the fallback tags. CMS overrides retain priority. The FTP job in `.github/workflows/deploy.yml` has an explicit ref guard and preserves the Apache output when built on its own branch.
+## 2. MP4 range delivery
 
-### Earlier edits retained
-The existing package changes, macOS exclusions, dependency report, and `src/components/BookingForm.tsx`, `src/components/Portfolio.tsx`, `src/components/admin/forms/SectionFormCard.tsx`, `src/components/ui/VideoBackground.tsx`, `src/pages/admin/AdminHomePage.tsx`, `src/pages/admin/AdminPortfolioPage.tsx`, `src/pages/admin/AdminServicesPage.tsx`, `src/pages/admin/AdminSitePage.tsx`, `src/pages/admin/AdminTestimonialsPage.tsx`, `src/services/content/portfolioService.ts`, `src/services/content/sectionsService.ts`, `src/services/content/servicesService.ts`, `src/services/content/testimonialsService.ts` were present before this phase. Review and include those changes together with the new files when approving the revision. No video or design asset changed.
+On the public Pages build, `GET Range: bytes=0-1023` returned HTTP 200 for both MP4s with no `Content-Range` or `Accept-Ranges`. The actual response bodies were 17,304,714 and 18,435,138 bytes. Their SHA-256 digests matched the source files. The baseline Pages emulator reproduced the complete response. The active React video components request these same two paths, and Vite preview supports seeking with the same files. The problem is the deployed static serving path ignoring `Range`, rather than invalid media or a player URL change. Cloudflare explicitly documents the equivalent limitation for Workers Static Assets and describes using a Worker to handle the ranges. The Pages conclusion comes from the measured edge and emulator behavior. [Workers Static Assets limitations](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) · [Pages asset serving](https://developers.cloudflare.com/pages/configuration/serving-pages/)
 
-## 2. Pages build and security
+The build generates an advanced-mode `_worker.js` from `scripts/pages-video.mjs`. Generated `_routes.json` limits invocation to the two original MP4 URLs. The function fetches the original representation via `env.ASSETS`, streams the requested window, and returns HTTP 206 with `video/mp4`, `Accept-Ranges: bytes`, `Content-Range`, and the actual fixed response length. The function preserves asset headers and normal GET/cache revalidation. It supports bounded, open-ended, and suffix requests with clipped end offsets. Invalid or unsatisfiable single byte ranges return HTTP 416 with `Content-Range: bytes */size`. Unsupported units, multipart requests, and stale `If-Range` validators fall back to the normal full response. HEAD ignores Range and returns metadata with no response body. Other resources continue through Pages' static path. The Apache build omits the Cloudflare routing and Worker files. [Pages advanced mode](https://developers.cloudflare.com/pages/functions/advanced-mode/) · [Functions routing](https://developers.cloudflare.com/pages/functions/routing/) · [HTTP range semantics](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests) · [FixedLengthStream](https://developers.cloudflare.com/workers/runtime-apis/streams/transformstream/#fixedlengthstream)
 
-- Node 22.22.3, npm and the committed `package-lock.json`. The native Pages build command is `npm run build`, with repository root as the working directory and `dist` as output. Set `SKIP_DEPENDENCY_INSTALL=1` on Pages. The Pages prebuild then runs a strict npm clean install, avoiding competition from the existing Bun lockfile. It compares the Pages commit SHA to HEAD when present. Local and GitHub builds install explicitly.
-- React BrowserRouter handles the five public documents, eight admin paths and the unknown path. No root `404.html` or catch-all redirect. A missing URL gets the SPA document with HTTP 200 followed by the React 404 view. This is a client-side soft 404. A request for a missing asset may also return HTML. The checks verify MIME types and bytes of real files. See [Pages SPA behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/).
-- `public/_headers` sets nosniff, same-origin framing, strict cross-origin referrers and restricted camera/microphone/geolocation. The referrer policy permits YouTube player identification. The entry document revalidates, Vite-hashed assets get a year, videos get one hour and fonts one day. Admin documents use no-store and noindex. `PAGES_STAGING=1` adds site-wide noindex to the generated headers. Static cache rules confer no protection on API data. [Pages headers](https://developers.cloudflare.com/pages/configuration/headers/)
-- Origins include the site, Supabase project REST and auth, YouTube privacy-enhanced embeds and thumbnails, Google video, fonts.googleapis.com and fonts.gstatic.com, the two Vidflow endpoints and CMS image origins. External links also include WhatsApp, social sites and email. A restrictive CSP awaits a complete media playback and CMS origin test, including dynamic origins and inline styles. [YouTube embed requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)
-- `public/.htaccess` stays available to Apache. Build preparation strips it from Pages output along with setup notes and validated macOS metadata. The artifact check rejects hidden paths, symlinks, unknown files, unversioned immutable assets, maps, development files, oversize assets and common secret formats. It checks for exactly the approved public configuration in the JS and both source hashes. Pattern scans have limited coverage. The local env file is ignored and untracked. Only the two named Vite public inputs are allowed. [Vite environment exposure](https://vite.dev/guide/env-and-mode)
-- The new workflow validates the migration branch on push or an eligible manual run with read-only repository permissions and pinned actions. No Cloudflare deploy action or token. The existing Namecheap action accepts pushes only on `latest-version`. It still uses FTP and a destructive clean-slate setting. Keep that branch frozen for this migration. Changing this worktree has no effect on the current live workflow until separately approved and merged.
+### Hosting and cost decision
 
-## 3. Video and media evidence
-
-The release gate re-hashed the two tracked originals and the built assets against pinned SHA-256 values. A separate comparison against the Git blobs confirmed identical bytes. The values below are path, byte count and SHA-256.
-
-```text
-/videos/hero-background.mp4 17304714 1a77da6d080d1da1c0b078888f54a7388187f34d426dfbbe6dcd5ca437de8ef3
-/videos/portfolio-hero.mp4 18435138 06cdfdd34305e9efe4d02f8aa2e7b634a3e700a9d88d6196704f4725a68aae62
-```
-
-Both files fit the [25 MiB Pages limit](https://developers.cloudflare.com/pages/platform/limits/). The staged build contains 53 files and the largest is 18,435,138 bytes. No transcoding, resizing, compression or substitution took place.
-
-- The active homepage HeroSection and portfolio use these MP4s. The enabled CMS section rows supply YouTube links. The build uses its local background defaults in the absence of overrides. `npm run check:cms` guards these paths. The separate, unmounted `src/components/Hero.tsx` still references the external Vidflow MP4 and poster. Both responded to HTTP HEAD with 200, the video advertised byte support and 103,364,609 bytes. It remains remote. Reference health and local playback are different checks.
-- CMS media includes YouTube and Imgur. The existing category fix maps the three legacy Imgur images to local JPEGs. Bundled logos, images and both local fonts loaded. The production social image responded with 200 and matched the bundled JPEG exactly. No current video was identified as dependent on Namecheap. Hidden records, future overrides and hosting-account-only files remain outside the public read audit.
-- Chrome using the production preview on `localhost` decoded both MP4s at 1920×1080 on desktop and mobile emulation. The smoke test verifies playback advancing, autoplay, inline, muted, cover sizing, seeking and an actual loop transition. Vite preview returned 206 and the correct first 1,024 bytes for each range request.
-- Wrangler 4.177.0 in local Pages mode returned complete files with correct MIME and hashes, chunked without a length. Both requests for the first 1,024 bytes returned 200 and the entire file. Chrome failed to start these videos through this local emulator. Require the real Pages edge to pass full hashes, lengths, ranges and browser playback. If it fails, pause and verify the asset-serving configuration and response headers. Keep the original files intact. The remote validation command downloads about 34 MiB per full test pass before browser checks.
-- Four home YouTube players returned OK on the new localhost build. Earlier testing of this same migration found 19 of 22 distinct IDs available via localhost and seven via the numeric loopback host. Three public records referenced private videos. Review the affected portfolio and testimonial records with the owner. No privacy settings changed. The affected IDs from the public preview are listed below. Full remote film playback, audio, seeking, fullscreen, signed-out regional behavior and real iOS Safari need manual verification over staging HTTPS. Browser automation blocks external players during routine smoke checks.
-
-| Public entry | YouTube ID |
+| Option | Assessment |
 | --- | --- |
-| Portfolio, Bhanusha & Janith | `gINkgjJelU4` |
-| Testimonials, Vishudi & Bhashitha | `TDn7u81K-jU` |
-| Testimonials, Nilmi & Tharindu | `fSSQLuejmzg` |
+| Pages plus the scoped Function | Recommended for the approved staging trial. Both unchanged videos fit the 25 MiB per-asset limit. Other files remain free static requests. Video GETs, HEADs and multiple ranges count toward the shared Workers Free allocation of 100,000 requests per UTC day, with 10 ms CPU per invocation. At 25,000 visits/day and four video requests per visit, those requests alone consume the full allowance. Deep seeks still read and discard the source prefix from the binding and may be slower. Measure edge CPU, latency and invocation volume before cutover. Prefer fail-closed for the two function routes if quota is exceeded, since fail-open falls back to static delivery without byte ranges. If paid Workers is separately approved, current Standard pricing starts at USD 5/month, includes 10 million requests and 30 million CPU-ms/month, then USD 0.30 per additional million requests and USD 0.02 per additional million CPU-ms. [Pages limits](https://developers.cloudflare.com/pages/platform/limits/) · [Functions pricing](https://developers.cloudflare.com/pages/functions/pricing/) · [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) |
+| Vidflow | The legacy source supports metadata and advertises byte ranges. Neither active background uses it. There is no verified account entitlement, cost, SLA or byte identity for these two exact MP4s. It would require explicit upload approval and full verification of each original. YouTube remains appropriate for existing embedded films and testimonials. |
+| Workers Static Assets | Still needs worker-first range logic for the MP4s. Moving the rest of the site would add a separate deployment and SPA configuration without removing the range logic or invocation quota. [Static Assets limitations](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) |
+| R2 Standard plus a scoped Pages Function | Fallback if edge measurements show deep-seek latency or Worker CPU is too high, or if approved source files grow beyond Pages' size limit. An R2 binding can read the requested interval directly without scanning the prefix. Requests through the function still count toward Workers limits. R2 Standard includes 10 GB-month storage, 1 million Class A operations and 10 million Class B operations monthly, with no egress charge. These two files total 0.03574 GB. At 12 million origin Class B requests in a month, about USD 0.72 in Class B overage applies, separate from the Workers plan and other account usage. Overages are USD 4.50/million Class A and USD 0.36/million Class B. Standard storage for new subscriptions from 2027-01-01 is USD 0.0185/GB-month above the allowance. R2 subscription, resource creation, upload, and any public hostname change require explicit approval. [R2 pricing](https://developers.cloudflare.com/r2/pricing/) · [R2 Worker API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) |
 
-## 4. Supabase and application review
+Confirm that the production plan covers the expected video traffic before attaching a domain. Cloudflare publishes separate terms for video or disproportionate large-file traffic through its general CDN. This candidate serves two site assets directly from the Developer Platform. The budget and tests do not establish account-specific entitlement. [Application Services terms](https://www.cloudflare.com/service-specific-terms-application-services/) · [Developer Platform terms](https://www.cloudflare.com/service-specific-terms-developer-platform/)
 
-The existing project was accessed by anonymous public reads only. Enabled site sections 3, portfolio categories 3, published films 13, published testimonials 8. Site settings and page metadata each returned zero visible rows so local defaults apply. The anonymous admin query returned zero visible rows. These counts reflect anonymous access at test time.
+For an approved R2 fallback, provision a **private** Standard bucket, copy the two originals to versioned object keys with `video/mp4` metadata, and compare the stored bytes to the checksums below. Bind the bucket to staging and map only the existing two URLs to those keys. Get size and a strong ETag from object metadata, use the range offset and length with `bucket.get()` and a matching object validator, and stream its response with the same 200, 206, 304 and 416 behavior and headers. Resolve HEAD from the object metadata. Run the same HTTP and browser gates, record Class B and Worker usage, and keep the Pages-assets implementation available as the previous deployment for rollback. A separately approved R2 custom media hostname can be assessed if avoiding Function invocations becomes the priority. `r2.dev` is rate-limited and intended for development. [R2 public access](https://developers.cloudflare.com/r2/buckets/public-buckets/)
 
-Both required settings were present in ignored `.env.local`. This pass also ran the anonymous read probe. The URL matched the hosted project format. The anon token's role, project and expiry passed structural checks. Anon or publishable browser keys are exposed to clients by design. Keep service-role, secret, database, FTP, SMTP and personal credentials out of all Vite settings and frontend builds. Signature validation and database permissions belong to Supabase. A syntactically plausible but revoked key requires a real public read to detect. [Supabase keys](https://supabase.com/docs/guides/api/api-keys)
+## 3. Original media and hosted dependencies
 
-The migration SQL enables RLS on eleven tables. Management policies use an active user ID matching `auth.uid()` via a security-definer function with a fixed search path. The browser checks the same active membership. The stored role by itself does not subdivide permissions in this schema. Review the actual live policies, especially public settings and page metadata, with the project owner. The local SQL and anonymous results cannot establish every live grant. No SQL, role or auth redirect settings were changed. Use a dedicated authorized test identity for authenticated checks in a later approved session. [RLS guidance](https://supabase.com/docs/guides/database/postgres/row-level-security)
+| File in `public/videos` | Exact size | SHA-256 shared by source, build, and current public Pages download |
+| --- | ---: | --- |
+| `hero-background.mp4` | 17,304,714 | `1a77da6d080d1da1c0b078888f54a7388187f34d426dfbbe6dcd5ca437de8ef3` |
+| `portfolio-hero.mp4` | 18,435,138 | `06cdfdd34305e9efe4d02f8aa2e7b634a3e700a9d88d6196704f4725a68aae62` |
 
-**Existing booking issue.** The inquiry handler in `src/components/BookingForm.tsx` waits for a timer and displays success with no delivery or persistence. A green form test only confirms validation and UI state. Resolve this separately or obtain explicit acceptance before sending customers to a new production origin.
+Both tracked files match the Git baseline and are H.264 1920×1080 with no audio stream. The build validates their sizes and hashes before accepting the artifact. Neither original was transcoded, resized, or replaced.
 
-## 5. Results and release gates
+- Active `HeroSection` and portfolio use the two local MP4 routes. Read-only Supabase verification found three enabled sections, three active portfolio categories, 13 published films, eight published testimonials, zero visible site settings or page-meta rows, and zero visible admin rows. Public media fields checked by the script referenced YouTube and Imgur. Active MP4 paths matched the pinned local defaults, and film/testimonial IDs passed format checks.
+- YouTube privacy-enhanced embeds are used in the homepage sections, portfolio, and testimonials. YouTube oEmbed metadata returned HTTP 200 for 18 of 21 published film and testimonial IDs and HTTP 403 for `gINkgjJelU4`, `TDn7u81K-jU`, and `fSSQLuejmzg`. Those three records need owner review. The metadata probe does not verify playback or identify the reason for the 403 responses.
+- The legacy `src/components/Hero.tsx` is unmounted. Its `stream.vidflow.co` MP4 returned HTTP 200 on HEAD, `video/mp4`, 103,364,609 bytes and `Accept-Ranges: bytes`. The `meta.vidflow.co` poster also returned HTTP 200. Those checks establish endpoint metadata. The active routes do not play that legacy file.
+- No additional Namecheap-hosted **video** was found in the checked-in routes or anonymous published CMS media. The canonical domain and social-image URL remain production references. Both the apex and www production hostnames failed TLS hostname verification in Node and curl during this pass, so the Namecheap HTTP responses and media inventory could not be verified over HTTPS. Restore or verify valid certificates and reconcile the hosting-account file inventory, including unpublished URLs, before discontinuing Namecheap.
 
-| Local check | Evidence |
+## 4. Code and verification
+
+Inspected `public/_headers`, old `dist/_headers`, `public/robots.txt`, `public/.htaccess`, manifests, README, both workflows, prebuild, release and CMS scripts, app/router, SEO defaults and CMS mapping, video components, auth guard, and checked-in Supabase schema. Changed the Pages artifact and release checks, added the scoped Worker source, pinned the MP4 lengths alongside the hashes, and added the local Pages check to the migration validation workflow.
+
+| Target | Observed result |
 | --- | --- |
-| `npm ci --strict-peer-deps`, `npm ls --all` | Passed. Clean installation and resolved peer tree. Node v22.22.3, npm 10.9.8. |
-| `npm audit`, `npm audit --omit=dev` | Both returned zero findings. |
-| `npm run lint`, app and Node TypeScript checks, `git diff --check` | Passed, zero errors and nine existing Fast Refresh warnings. |
-| `npm run build`, `npm run check:dist` | Passed in ordinary and staging builds. Simulated the Pages clean install switch. Existing Zod comment and large chunk warnings remain. |
-| Configuration and security | Missing URL, missing key, malformed key, invalid host and extra Vite setting rejected. Privileged role, mismatched project and expired claims rejected. Isolated builds with missing or malformed inputs showed the public fallback and closed admin area with zero auth or REST calls. A simulated browser read failure produced the portfolio fallback and protected admin. No release contains an env file, privileged key detected by the scan, dev sources, AppleDouble, Apache config or source maps. |
-| `npm run check:release`, `npm run check:cms` | Passed. Production Chrome on desktop and phone emulation visited all public routes and all admin routes. Desktop and mobile navigation, hard reload, the 404 view, anonymous redirects to login and public read responses passed. The test intercepts writes. No credentials submitted. |
-| Rendered inspection | Desktop and mobile portfolio screenshots reviewed. Logo and category images decoded, fonts loaded, no horizontal overflow. The contact page displayed seven invalid fields on empty submission. Public titles, descriptions, Open Graph tags and canonical paths verified after hydration. Static crawlers can still see the common index.html metadata before JS runs. |
-| Local Pages emulation | All 14 entries served the same app shell and current JS revision. Index and admin cache behavior, noindex, nosniff, referrer policy, hashed JS, social image and local font passed. The strict Pages check exited 1 when run with the local emulator flag. Both full downloads and all three sample static assets matched the build. The emulator omitted SAMEORIGIN and Permissions-Policy and failed both MP4 size/range checks. Real edge results remain unknown. |
-| Pending | No live deployment. GitHub-hosted validation, Pages build and HTTP checks, real device tests, YouTube end-to-end playback, admin session/role flows, preview isolation and an authorized CMS edit round trip remain outstanding. |
+| Install and dependency audits | `npm ci --strict-peer-deps` passed with Node 22.22.3 and npm 10.9.8. `npm audit` and `npm audit --omit=dev` returned zero vulnerabilities. Neither manifest changed. |
+| Static checks | ESLint reported zero errors and nine existing Fast Refresh warnings. Both TypeScript checks and `npm run check:config` passed. |
+| Build artifact | `PAGES_STAGING=1 npm run build` and `npm run check:dist` passed. 55 files, largest 18,435,138 bytes. Existing Zod annotation and bundle-size warnings remain. The artifact guard found no privileged credentials. `.env.local` is ignored and untracked. The only bundled Supabase values are the validated public URL and browser key. |
+| Vite production preview | `npm run smoke` passed on desktop Chrome and Pixel 7 emulation. All five public pages, navigation, direct refreshes, soft 404, anonymous admin login redirects, a simulated anonymous CMS outage, public read responses, canonical and SEO metadata, and layout overflow checks passed. Both MP4s decoded at 1920×1080 and advanced, sought and looped with autoplay, muted and inline behavior. |
+| Staging Pages emulator | The stricter `check:pages --emulator` passed for security and cache headers, staging robots, all routes, and byte-for-byte checks on both MP4s. Tests include full GET, HEAD, repeated 1,024-byte ranges, mid-file, suffix, open-ended and clipped ranges, HTTP 416 cases, stale `If-Range`, and 304 precedence. Chrome smoke passed on desktop and Pixel 7 emulation with both MP4s seeking and visibly playing in the local build. |
+| Rendered inspection | Chrome screenshots of the home and portfolio pages at 1440 px and 412 px showed both hero videos, navigation, titles and calls to action in their expected responsive layouts. |
+| Production Pages and Apache artifacts | `PAGES_STAGING=0` build, dist check and `check:pages --emulator --production` passed. Public routes omit global noindex, protected routes retain it, and both MP4s pass the same delivery checks. The production artifact check correctly rejected a staging build. The local Apache build passed with `.htaccess` and without the Pages Worker and routes files. |
+| Current public Pages | Pre-change `check:pages` matched the expected app entry across documents and confirmed both full video hashes, then failed on the missing security headers and HTTP 200 range responses. The first Chrome smoke started the home video but failed the playback assertion after the seek attempt. A second run timed out waiting for autoplay to advance. Both stopped before the remaining browser assertions. |
+| Pending | Hosted GitHub validation, new Pages edge behavior, Safari and real mobile devices, end-to-end external video playback, authenticated admin/session and policy checks, and production cutover. Safari WebDriver could not start because Allow Remote Automation is disabled. Native Safari computer access was unavailable. |
 
-## Local Pages reproduction
+The Namecheap FTP job still triggers only on `latest-version`. The migration branch retains its separate Pages build and non-deploying GitHub checks. `git diff --check` passed. The existing booking form still presents a simulated success after a timer and has no delivery or persistence. Treat verified booking delivery or explicit owner acceptance as a separate production gate.
 
-Use an isolated test shell inside the worktree after the staging build. The emulator does not deploy the site. A separate loopback port avoids interfering with any existing preview.
+## 5. Commit and staging deployment after approval
 
-```sh
-npx --yes wrangler@4.177.0 pages dev dist --ip 127.0.0.1 --port 4189
-# In a second terminal at the same project root
-npm run check:pages -- http://127.0.0.1:4189 --emulator
-```
-
-Keep the strict checks enabled. An HTTP 200 for a byte range or a missing frame or permissions header fails this check by design. Vite preview exercises actual decoding and seeking. The Pages emulator exercises SPA fallback, header parsing and uploaded file bytes. Neither is a deployed Cloudflare edge.
-
-## 6. GitHub and Cloudflare runbook
-
-1. Review the migration diff and untracked files. Get separate approval before committing or pushing. Keep `latest-version` untouched. Confirm the user-approved repository against `git remote get-url origin` and confirm Cloudflare Git integration is authorized for that repository only.
-2. Before a reviewed push, set the two existing GitHub Actions secrets on the repository, `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Supply only browser-safe values from the existing project. Require review of workflow changes. Never print or paste the values into commands. The validation workflow reads live public data. The hosted runner needs Google Chrome with MP4 support.
-3. In the worktree root, use the Node version in `.node-version`, npm, Google Chrome and ignored environment configuration. Run this local staging rehearsal. The git revision alone cannot identify uncommitted work.
+The existing Git-connected Pages project already builds `cloudflare-migration`. A push may publish the candidate before the parallel GitHub check finishes. Use the following only after reviewing the exact file list and approving both the push and the staging release. If CI must finish first, the owner should pause Pages automatic deployment in the existing project settings before pushing and resume or retry the exact commit after CI.
 
 ```sh
 git branch --show-current
 git status --short --branch
+git diff --check
+git add -- .github/workflows/validate-pages.yml CLOUDFLARE_MIGRATION_REPORT.md scripts/check-dist.mjs scripts/check-pages.mjs scripts/pages-video.mjs scripts/prebuild.mjs scripts/smoke.mjs scripts/videos.mjs
+git diff --cached --check
+git diff --cached --stat
+git commit -m "fix(cloudflare): preserve security headers and serve video ranges"
 git rev-parse HEAD
-git check-ignore -v .env.local
-git ls-files -- .env.local
+git push origin HEAD:refs/heads/cloudflare-migration
+```
+
+Use the existing Pages project, root build directory, Node from `.node-version`, `npm run build`, output `dist`, `SKIP_DEPENDENCY_INSTALL=1`, `PAGES_STAGING=1`, and the existing browser-safe Supabase configuration. Leave `KEEP_APACHE_CONFIG` unset. Check the reported Pages build SHA and GitHub Actions SHA against the approved commit. Confirm Pages built the Worker, routed just the two videos, and kept the approved fail-closed setting. Use the compatibility date tested locally, `2026-12-17`, for the staging trial or record and retest the project's chosen date. These settings and the exact published revision can be checked by the owner in the Pages dashboard. [Cloudflare Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/) · [Build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [Functions routing and failure mode](https://developers.cloudflare.com/pages/functions/routing/)
+
+### Local rehearsal and post-deployment commands
+
+```sh
 npm ci --strict-peer-deps
 PAGES_STAGING=1 npm run check:release
 npm run check:cms
-git diff --check
+
+# Terminal 1, local Wrangler only
+WRANGLER_SEND_METRICS=false npx --yes wrangler@4.177.0 pages dev dist --ip 127.0.0.1 --port 4189 --inspector-port 0 --compatibility-date 2026-12-17
+# Terminal 2
+npm run check:pages -- http://127.0.0.1:4189 --emulator
+npm run smoke -- http://127.0.0.1:4189 --emulator
 ```
 
-4. After approval, publish only the reviewed migration commit and wait for the GitHub validation of its exact SHA. For the first temporary deployment, connect GitHub via Cloudflare Workers & Pages → Create application → Pages → Import existing Git repository. Use this repository, root directory, branch `cloudflare-migration` as the production branch **of the isolated staging project only**, automatic preview branches disabled, no custom domain and no DNS changes. Keep production auto-builds disabled between approved tests. Use one integration only. Do not create a direct-upload or second deployment workflow. The Pages production slot is public on pages.dev. Set the environment before the first build, and keep unaudited commits away from the branch. [Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/) · [Branch controls](https://developers.cloudflare.com/pages/configuration/branch-build-controls/)
-5. Set the Pages build system to v3, framework Vite, build command `npm run build`, output `dist`, `NODE_VERSION` from `.node-version`, `SKIP_DEPENDENCY_INSTALL=1`, `PAGES_STAGING=1` and the two exact Supabase names above. Leave `KEEP_APACHE_CONFIG` unset. Set these values explicitly for any approved preview environment too. The build validates settings before bundling, logs the checked Git SHA and checks the output. Confirm the installation and SHA in the Pages log. Keep untrusted pull requests disabled. If previews are later enabled, allow only trusted review branches and configure Access before sharing. Noindex is not access control. [Build image](https://developers.cloudflare.com/pages/configuration/build-image/) · [Build configuration](https://developers.cloudflare.com/pages/configuration/build-configuration/) · [Preview deployment controls](https://developers.cloudflare.com/pages/configuration/preview-deployments/)
-6. After the owner authorizes the temporary deployment, use the exact immutable deployment URL shown by Pages. Use the same commit, public configuration and pinned toolchain to produce local dist. Run the checks below. The public URL probes reject redirects, including an Access login page. For a protected preview run from an approved authenticated test environment and keep Access in place.
-
 ```sh
-git rev-parse HEAD
-git status --porcelain
-# Replace the example below with the exact approved HTTPS origin, without a trailing slash.
-PAGES_ORIGIN="https://REPLACE-WITH-APPROVED-HASH.PROJECT.pages.dev"
+# Use the exact approved immutable HTTPS deployment URL.
+PAGES_ORIGIN="https://DEPLOYMENT-HASH.serenity-wedding-films.pages.dev"
+PAGES_STAGING=1 npm run build
 npm run check:pages -- "$PAGES_ORIGIN"
 npm run smoke -- "$PAGES_ORIGIN"
+npm run check:cms
+curl -fsSI "$PAGES_ORIGIN/"
 curl -fsSI "$PAGES_ORIGIN/admin/seo"
 for video in hero-background portfolio-hero
 do
-  curl -fsSI "$PAGES_ORIGIN/videos/$video.mp4"
   curl -fsS -D - -o /dev/null -H 'Range: bytes=0-1023' "$PAGES_ORIGIN/videos/$video.mp4"
 done
 ```
 
-7. Require HTTP 200 for the complete MP4, video/mp4, full length and SHA-256 match, then 206, exact Content-Range and matching first 1,024 bytes. Check the response on a cold request and after caching, then seek near the end in Chrome and iOS Safari. Test X-Frame-Options, Permissions-Policy, cache policy and noindex. Verify all protected routes with an approved isolated account, RLS, mobile navigation, YouTube embeds, thumbnail failures and booking expectations. If staging uses different Supabase settings, rebuild locally with those approved public variables for the hashed entry comparison. Check the staging branch and CI SHA against the Pages deployment SHA. A different SHA, missing policy, auth failure or changed video blocks promotion.
-8. Production requires separate authorization. Keep a verified recoverable backup of the origin and a written DNS record inventory. Review old FTP triggers and avoid a merge into `latest-version` during testing. Remove the staging-only flag for a production build, use `npm run check:pages -- "$PAGES_ORIGIN" --production` against its Pages domain, verify that public pages are indexable and admin remains noindex. Verify canonical URLs, custom-domain HTTPS, OAuth redirects and actual mail delivery expectations before any traffic cutover.
+Use the same commit and public build configuration as Pages for the hashed-entry comparison. Record both cold and repeat requests, mobile and desktop Chrome/Safari seek and loop behavior, and edge Function CPU, request count, latency and errors. Record actual YouTube embed availability and an authorized admin login before promotion. With separate approval, build production with `PAGES_STAGING=0` and run `npm run check:pages -- "$PAGES_ORIGIN" --production` against the Pages production slot for that build. Verify the production domain's TLS, canonical routes, public indexing and admin noindex after any authorized domain cutover. An immutable preview hostname can receive a platform-level noindex directive. [Preview indexing behavior](https://developers.cloudflare.com/pages/configuration/preview-deployments/#preview-indexing-by-search-engines)
 
-## 7. Rollback
+## 6. Rollback and readiness
 
-For a failed temporary build, stop automatic builds, keep the old host serving traffic and reject the candidate. For an already serving Pages project, choose Deployments → last known successful production SHA → Rollback to this deployment, then repeat the routing, admin, content and video checks. Preview deployments cannot serve as production rollback targets. If a future approved cutover requires reversing DNS, use the pre-cutover recorded values and TTLs under the owner's change approval. Preserve Supabase content and access policies. A frontend rollback cannot undo data changes. [Cloudflare rollback instructions](https://developers.cloudflare.com/pages/configuration/rollbacks/)
+If the staging candidate fails, stop automatic deployments if authorized and use Pages **Deployments → last verified production deployment → Rollback to this deployment** in the existing staging project. Confirm the selected SHA and rerun the release probes. Rolling back to `f778458` restores the previous site availability and returns to the measured header and media defects. Preview deployments cannot serve as rollback targets. Keep a copy of accepted build outputs for re-verification. [Pages rollback procedure](https://developers.cloudflare.com/pages/configuration/rollbacks/)
+
+For a future production cutover, confirm first that the existing origin has a valid certificate and verified backup, and inventory the DNS records and TTLs. Keep Namecheap hosting available until the new origin passes public release checks. Any rollback of domain or DNS settings requires a separate change approval and must use the verified pre-cutover values. Supabase data and auth configuration are outside the frontend rollback.
+
+**Readiness.** Proceed only to an approved staging deployment after the candidate's local release gates pass. Production promotion requires the approved staged SHA to pass the public HTTP and browser gates, working TLS and a tested rollback target, and a resolved or explicitly accepted booking flow.
 
 ---
 

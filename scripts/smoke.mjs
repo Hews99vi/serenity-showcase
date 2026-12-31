@@ -6,7 +6,8 @@ import { publicEnv } from "./public-env.mjs";
 
 const url = new URL(publicEnv().url).origin;
 const remote = process.argv[2];
-if (remote) assert(/^https:\/\/[a-z0-9.-]+\.pages\.dev\/?$/.test(remote), "Expected a Pages HTTPS origin");
+const emulator = process.argv.includes("--emulator") && /^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(remote);
+if (remote) assert(emulator || /^https:\/\/[a-z0-9.-]+\.pages\.dev\/?$/.test(remote), "Expected a Pages HTTPS origin");
 const browser = await chromium.launch({ channel: "chrome" });
 let server;
 const origin = remote ? new URL(remote).origin : "http://localhost:4196";
@@ -19,9 +20,9 @@ async function checkVideo(page, path) {
     return video && video.currentTime > 0 && !video.paused && video.videoWidth > 0;
   });
   const result = await movie.evaluate(async video => {
-    video.currentTime = video.duration * 0.55;
     const time = await new Promise(resolve => {
       video.addEventListener("seeked", () => resolve(video.currentTime), { once: true });
+      video.currentTime = video.duration * 0.55;
       setTimeout(() => resolve(-1), 8000);
     });
     return {
@@ -32,9 +33,10 @@ async function checkVideo(page, path) {
       width: video.videoWidth, height: video.videoHeight,
     };
   });
-  console.log(path, result.source, result.width, result.height);
+  console.log(path, result.source, result.width, result.height, "seek:", result.seek);
   assert.equal(result.source, path === "/" ? "/videos/hero-background.mp4" : "/videos/portfolio-hero.mp4");
-  assert(result.inline && result.autoplay && result.muted && result.loop && result.seek && result.fit === "cover");
+  assert(result.inline && result.autoplay && result.muted && result.loop && result.fit === "cover", path + " video attributes");
+  assert(result.seek, path + " video did not seek to the requested time");
   await movie.evaluate(video => { video.currentTime = video.duration - 0.5; });
   await page.waitForFunction(() => {
     const video = document.querySelector("video");

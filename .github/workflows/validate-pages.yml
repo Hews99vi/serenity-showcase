@@ -36,3 +36,14 @@ jobs:
         run: |
           npm run check:release
           npm run check:cms
+      - name: Verify Pages headers and byte ranges
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          wrangler="$(npm exec --yes --package=wrangler@4.177.0 -- which wrangler)"
+          "$wrangler" pages dev dist --ip 127.0.0.1 --port 4189 --inspector-port 0 --compatibility-date 2026-12-17 &
+          wrangler_pid=$!
+          trap 'kill "$wrangler_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 3 \
+            --output /dev/null http://127.0.0.1:4189/
+          npm run check:pages -- http://127.0.0.1:4189 --emulator

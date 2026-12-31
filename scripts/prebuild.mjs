@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-// Pages can skip its lockfile autodetection (this repository also has a Bun lock).
+// When Pages skips dependency installation, use the committed npm lockfile.
 if (process.env.CF_PAGES === "1" && process.env.SKIP_DEPENDENCY_INSTALL === "1") {
   execFileSync("npm", ["ci", "--include=dev", "--strict-peer-deps", "--no-audit", "--no-fund"], { stdio: "inherit" });
 }
